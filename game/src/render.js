@@ -166,8 +166,8 @@ function drawMeters(G) {
     const title = c.surge === "surge" ? "SURGE! Ease off!" : c.surge === "telegraph" ? "It gathers itself…" : "LINE TENSION";
     label(ctx, title, x, y - 13, c.surge === "calm" ? "#cfe6ef" : "#ffb4a2", 15, "left");
     // zones: slack | sweet | danger
-    ctx.fillStyle = "rgba(150,170,180,0.55)"; ctx.fillRect(x, y, w * 0.12, h);
-    ctx.fillStyle = "rgba(110,205,150,0.75)"; ctx.fillRect(x + w * 0.12, y, w * 0.68, h);
+    ctx.fillStyle = "rgba(150,170,180,0.55)"; ctx.fillRect(x, y, w * 0.09, h);
+    ctx.fillStyle = "rgba(110,205,150,0.75)"; ctx.fillRect(x + w * 0.09, y, w * 0.71, h);
     ctx.fillStyle = "rgba(230,90,70,0.85)"; ctx.fillRect(x + w * 0.8, y, w * 0.2, h);
     ctx.fillStyle = "#fff";
     ctx.fillRect(x + Math.min(1, zone) * w - 2, y - 4, 4, h + 8);

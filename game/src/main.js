@@ -45,6 +45,8 @@ G.toast = (text, color = "#f4efe2") => {
 };
 
 G.togglePanel = (name) => {
+  if (G.screen !== "play") return;
+  if (G.cast.state === "charging") G.cast.state = "idle";
   G.panel = G.panel === name ? null : name;
   sfx.page();
 };
@@ -52,7 +54,7 @@ G.toggleMute = () => { G.muted = !G.muted; setMuted(G.muted); };
 
 G.travelTo = (id) => {
   if (G.spot.id === id || G.screen !== "play") return;
-  if (["fight", "charging", "flying"].includes(G.cast.state)) {
+  if (["fight", "charging", "flying", "caught"].includes(G.cast.state)) {
     G.toast("Not mid-cast!", "#ffb4a2"); return;
   }
   if (G.cast.state === "waiting") reelInEmpty(G);
@@ -81,6 +83,7 @@ G.buyBait = (id) => {
   sfx.buy(); save();
 };
 
+G.onBaitSpent = () => save();
 G.onCatch = (entry) => {
   G.coins += entry.price;
   G.earnedToday += entry.price;
@@ -99,14 +102,22 @@ G.onCatch = (entry) => {
 
 G.startDay = () => {
   G.screen = "play";
-  G.minutes = DAY_START + 70;
-  G.ledger = []; G.earnedToday = 0; G.card = null; G.panel = null;
+  G.paused = false;
+  if (G.resume) {
+    G.minutes = G.resume.minutes; G.ledger = G.resume.ledger;
+    G.earnedToday = G.resume.earnedToday; G.spot = SPOTS[G.resume.spotId] || SPOTS.pier;
+    G.resume = null;
+  } else {
+    G.minutes = DAY_START + 70;
+    G.ledger = []; G.earnedToday = 0;
+  }
+  G.card = null; G.panel = null;
   G.cast = newCast();
   stockPond(G);
   G.toast(`Day ${G.day} — the fee is 600 coins by dark`, "#ffe3a3");
   sfx.bell();
 };
-G.nextDay = () => { G.day++; save(); G.startDay(); };
+G.nextDay = () => { G.day++; G.resume = null; G.ledger = []; G.earnedToday = 0; save(); G.startDay(); };
 
 function endDay() {
   G.screen = "dayend";
@@ -123,6 +134,8 @@ function save() {
     localStorage.setItem("tideledger-save", JSON.stringify({
       coins: G.coins, day: G.day, gear: G.gear, owned: G.owned,
       baitStock: G.baitStock, journal: G.journal, muted: G.muted,
+      resume: G.screen === "play" ? { minutes: G.minutes, ledger: G.ledger,
+        earnedToday: G.earnedToday, spotId: G.spot.id } : null,
     }));
   } catch { /* private mode: play on without saving */ }
 }
@@ -132,9 +145,11 @@ function load() {
     const raw = localStorage.getItem("tideledger-save");
     if (!raw) return;
     const s = JSON.parse(raw);
-    Object.assign(G, { coins: s.coins ?? 40, day: s.day ?? 1, gear: s.gear ?? G.gear,
-      owned: s.owned ?? G.owned, baitStock: s.baitStock ?? G.baitStock,
-      journal: s.journal ?? {}, muted: !!s.muted });
+    Object.assign(G, { coins: s.coins ?? 40, day: s.day ?? 1,
+      baitStock: s.baitStock ?? G.baitStock,
+      journal: s.journal ?? {}, muted: !!s.muted, resume: s.resume ?? null });
+    if (s.gear && RODS[s.gear.rod] && LINES[s.gear.line]) G.gear = s.gear;
+    if (s.owned && Array.isArray(s.owned.rods) && Array.isArray(s.owned.lines)) G.owned = s.owned;
     setMuted(G.muted);
   } catch { /* corrupted save: fresh ledger */ }
 }
@@ -162,19 +177,28 @@ function canvasPos(ev) {
   };
 }
 
-function pressDown() {
+const holdSources = new Set();
+function pressDown(source) {
   initAudio();
   if (G.screen !== "play" || G.paused) return;
   if (G.card) { G.card = null; sfx.page(); return; }
   if (G.panel) return;
+  holdSources.add(source);
   G.holding = true;
-  pressAction(G);
-  startCharge(G);
+  if (G.cast.state === "waiting") pressAction(G);   // hook attempt only, no charge
+  else startCharge(G);
 }
-function pressUp() {
-  G.holding = false;
+function pressUp(source) {
+  holdSources.delete(source);
+  G.holding = holdSources.size > 0;
+  if (G.holding) return;
+  if (G.cast.state === "charging" && (G.panel || G.paused || G.card || G.screen !== "play")) {
+    G.cast.state = "idle";   // charge cancelled by a modal, never auto-cast
+    return;
+  }
   if (G.screen === "play" && !G.paused && !G.panel && !G.card) releaseCast(G);
 }
+window.addEventListener("blur", () => { holdSources.clear(); pressUp("blur"); });
 
 canvas.addEventListener("mousemove", (ev) => { G.mouse = canvasPos(ev); });
 canvas.addEventListener("mousedown", (ev) => {
@@ -183,9 +207,9 @@ canvas.addEventListener("mousedown", (ev) => {
   const hit = [...G.buttons].reverse().find((b) =>
     G.mouse.x >= b.x && G.mouse.x <= b.x + b.w && G.mouse.y >= b.y && G.mouse.y <= b.y + b.h);
   if (hit) { hit.action(); return; }
-  pressDown();
+  pressDown("mouse");
 });
-window.addEventListener("mouseup", pressUp);
+window.addEventListener("mouseup", () => pressUp("mouse"));
 canvas.addEventListener("touchstart", (ev) => {
   ev.preventDefault();
   const t = ev.touches[0];
@@ -193,29 +217,31 @@ canvas.addEventListener("touchstart", (ev) => {
   const hit = [...G.buttons].reverse().find((b) =>
     G.mouse.x >= b.x && G.mouse.x <= b.x + b.w && G.mouse.y >= b.y && G.mouse.y <= b.y + b.h);
   if (hit) { initAudio(); hit.action(); return; }
-  pressDown();
+  pressDown("touch");
 }, { passive: false });
-canvas.addEventListener("touchend", (ev) => { ev.preventDefault(); pressUp(); }, { passive: false });
+canvas.addEventListener("touchend", (ev) => { ev.preventDefault(); pressUp("touch"); }, { passive: false });
 
 window.addEventListener("keydown", (ev) => {
   if (ev.repeat) return;
   const key = ev.key.toLowerCase();
-  if (key === " ") { ev.preventDefault(); pressDown(); }
+  if (key === " ") { ev.preventDefault(); pressDown("space"); }
   else if (key === "1") G.travelTo("pier");
   else if (key === "2") G.travelTo("reeds");
   else if (key === "3") G.travelTo("reef");
   else if (key === "b") G.togglePanel("shop");
   else if (key === "l") G.togglePanel("journal");
-  else if (key === "p") G.paused = !G.paused;
+  else if (key === "p" && G.screen === "play") G.paused = !G.paused;
   else if (key === "m") G.toggleMute();
-  else if (key === "x") reelInEmpty(G);
+  else if (key === "x" && G.screen === "play") reelInEmpty(G);
   else if (key === "tab") {
     ev.preventDefault();
-    const ids = BAITS.map((b) => b.id);
-    G.bait = ids[(ids.indexOf(G.bait) + 1) % ids.length];
+    if (G.cast.state === "idle") {
+      const ids = BAITS.filter((b) => (G.baitStock[b.id] || 0) > 0).map((b) => b.id);
+      if (ids.length) G.bait = ids[(ids.indexOf(G.bait) + 1) % ids.length];
+    }
   } else if (key === "escape") G.panel = null;
 });
-window.addEventListener("keyup", (ev) => { if (ev.key === " ") pressUp(); });
+window.addEventListener("keyup", (ev) => { if (ev.key === " ") pressUp("space"); });
 
 // ---- screenshot staging (real states, frozen clock) ---------------------
 function stageShot(name) {
@@ -241,7 +267,7 @@ function stageShot(name) {
       lure: { x: 570, y: SPOTS.pier.waterY - 52 } });
   } else if (name === "shop") {
     G.screen = "play"; G.spot = SPOTS.reeds; G.minutes = 10 * 60 + 20; G.day = 3;
-    G.coins = 486; G.earnedToday = 154;
+    G.coins = 486; G.earnedToday = 183;
     G.ledger = [entry("reed-dace", 0.44, 17), entry("moonbelly-carp", 2.86, 166)];
     G.owned = { rods: [0, 1], lines: [0] }; G.gear = { rod: 1, line: 0 };
     G.baitStock = { worm: 9, corn: 7, shrimp: 0, spinner: 0, glow: 0 };
@@ -249,28 +275,30 @@ function stageShot(name) {
     G.panel = "shop";
   } else if (name === "reef") {
     G.screen = "play"; G.spot = SPOTS.reef; G.minutes = 21 * 60 + 10; G.day = 4;
-    G.coins = 618; G.earnedToday = 431; G.bait = "glow";
+    G.coins = 618; G.earnedToday = 493; G.bait = "glow";
     G.baitStock = { worm: 6, corn: 2, shrimp: 5, spinner: 1, glow: 8 };
     G.owned = { rods: [0, 1], lines: [0, 1] }; G.gear = { rod: 1, line: 1 };
     G.ledger = [entry("storm-catfish", 4.12, 313), entry("lantern-eel", 0.94, 90),
       entry("pearl-oyster", null, 90)];
     stockPond(G);
     const eel = SPECIES.find((s) => s.id === "lantern-eel");
-    const fish = { sp: eel, x: 742, y: 648, dir: -1, kg: 1.44, phase: 0.6,
-      state: "approach", speed: 0, wiggle: 3, targetX: 700, targetY: 648 };
+    const fish = { sp: eel, x: 742, y: 699, dir: -1, kg: 1.44, phase: 0.6,
+      state: "approach", speed: 0, wiggle: 3, targetX: 700, targetY: 699 };
     const abyss = SPECIES.find((s) => s.id === "abyss-lanternfish");
     G.fish.push(fish, { sp: abyss, x: 868, y: 682, dir: -1, kg: 1.8, phase: 2.1,
       state: "wander", speed: 12, wiggle: 2, targetX: 0, targetY: 0 });
-    Object.assign(G.cast, { state: "waiting", fish, biteT: 9, dip: 15,
-      bobber: { x: 706, y: SPOTS.reef.waterY + 13 }, lure: { x: 700, y: 648 } });
+    Object.assign(G.cast, { state: "waiting", fish, biteT: 0.9, dip: 15,
+      bobber: { x: 706, y: SPOTS.reef.waterY + 13 }, lure: { x: 700, y: 699 } });
   } else if (name === "ledger") {
-    G.screen = "dayend"; G.spot = SPOTS.pier; G.minutes = 19 * 60 + 50; G.day = 3;
-    G.coins = 1284; G.earnedToday = 1042;
+    G.screen = "dayend"; G.spot = SPOTS.pier; G.minutes = 22 * 60; G.day = 3;
+    G.coins = 1284; G.earnedToday = 1179;
     G.ledger = [entry("glass-minnow", 0.18, 5), entry("pebble-perch", 0.71, 24),
       entry("copper-trout", 1.88, 135), entry("lantern-eel", 1.31, 126),
-      entry("storm-catfish", 5.02, 382), entry("gilded-sturgeon", 7.4, 370, { prize: true })];
+      entry("storm-catfish", 5.02, 382), entry("gilded-sturgeon", 3.9, 507)];
     stockPond(G);
   }
+  for (const e of G.ledger) if (!e.junk)
+    G.journal[e.id] = { best: e.kg, count: (G.journal[e.id]?.count || 0) + 1 };
 }
 
 // ---- loop ---------------------------------------------------------------
@@ -289,7 +317,7 @@ function frame(now) {
   G.toasts = G.toasts.filter((t) => t.t < t.life);
 
   if (!G.paused) {
-    updateFish(G, dt);
+    if (!G.panel && !G.card) updateFish(G, dt);
     updateParticles(G, dt);
     if (G.screen === "play" && !G.frozen) {
       if (!G.panel && !G.card) {
@@ -309,11 +337,12 @@ function frame(now) {
     drawBaitRow(G);
     drawLedger(G);
     drawHintBar(G);
+    if (G.panel || G.card || G.screen === "dayend" || G.paused) G.buttons = [];
     if (G.panel === "shop") drawShop(G);
     if (G.panel === "journal") drawJournal(G);
     drawCatchCard(G);
     if (G.screen === "dayend") drawDayEnd(G);
-    if (G.paused) drawPaused(G);
+    if (G.paused) { G.buttons = []; drawPaused(G); }
   }
   requestAnimationFrame(frame);
 }

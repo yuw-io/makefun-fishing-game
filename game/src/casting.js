@@ -1,7 +1,7 @@
 // Tideledger casting: charge, cast, read the nibble, hook, and the reel fight.
 // One state machine; render.js draws whatever state it finds here.
 
-import { BAITS, JUNK, LINES, RODS } from "./data.js";
+import { BAITS, JUNK, LINES, RODS, phaseOf } from "./data.js";
 import { FIELD, depthY, rollSpecies, rollWeight, splash, sparkle, bubbles } from "./world.js";
 import { sfx } from "./audio.js";
 
@@ -16,7 +16,7 @@ export function newCast() {
     from: { x: 0, y: 0 }, toX: 0, fish: null, junk: null,
     waitT: 0, nibblesLeft: 0, nibbleT: 0, dip: 0, biteT: 0,
     dist: 0, tension: 0, stamina: 0, slackT: 0,
-    surge: "calm", surgeT: 2, leapT: 0, perfect: false,
+    surge: "calm", surgeT: 2, leapT: 0, perfect: false, baitId: null, caughtPos: null,
   };
 }
 
@@ -36,7 +36,7 @@ export function rodTip(G) {
 
 export function startCharge(G) {
   if (G.cast.state !== "idle" || G.panel || G.card) return;
-  if (G.bait !== "spinner" && (G.baitStock[G.bait] || 0) <= 0) {
+  if ((G.baitStock[G.bait] || 0) <= 0) {
     G.toast("Out of " + baitOf(G).name + " — open the shop (B)", "#ffb4a2");
     sfx.denied();
     return;
@@ -53,7 +53,8 @@ export function releaseCast(G) {
   c.toX = Math.min(FIELD.right - 14, G.spot.seat.x + 170 + c.power * rod.cast);
   c.from = rodTip(G);
   c.state = "flying"; c.t = 0;
-  if (G.bait !== "spinner") G.baitStock[G.bait]--;
+  c.baitId = G.bait;
+  if (G.bait !== "spinner") { G.baitStock[G.bait]--; if (G.onBaitSpent) G.onBaitSpent(); }
   sfx.cast();
   if (c.perfect) G.toast("Perfect cast ✦", "#ffe3a3");
 }
@@ -88,7 +89,7 @@ function landCast(G) {
   fish.state = "approach";
   fish.targetX = c.lure.x + (fish.x < c.lure.x ? -34 : 34);
   fish.targetY = c.lure.y;
-  const activity = sp.phases[Math.min(5, Math.floor(G.minutes / 160))] || 1;
+  const activity = sp.phases[phaseOf(G.minutes)] || 1;
   c.waitT = Math.max(0.8, (3.6 - activity * 0.4) * (0.7 + G.rng() * 0.7) * (c.perfect ? 0.55 : 1));
   c.nibblesLeft = Math.floor(G.rng() * 3.4);
 }
@@ -134,7 +135,7 @@ export function reelInEmpty(G) {
   const c = G.cast;
   if (c.state !== "waiting") return;
   if (c.fish) { c.fish.state = "wander"; c.fish = null; }
-  if (G.bait !== "spinner") G.baitStock[G.bait] = (G.baitStock[G.bait] || 0) + 1;
+  if (c.baitId && c.baitId !== "spinner") G.baitStock[c.baitId] = (G.baitStock[c.baitId] || 0) + 1;
   G.toast("Reeled in — bait saved", "#b9c6c2");
   endCast(G);
 }
@@ -175,9 +176,10 @@ function finishCatch(G) {
 function loseFish(G, why, snap = false) {
   const c = G.cast;
   if (c.fish) {
-    c.fish.state = "wander";
-    c.fish.dir = 1; c.fish.speed = 90;
-    setTimeout(() => { if (c.fish) c.fish.speed = 26; }, 900);
+    const fleeing = c.fish;
+    fleeing.state = "wander";
+    fleeing.dir = 1; fleeing.speed = 90;
+    setTimeout(() => { fleeing.speed = 26; }, 900);
     c.fish = null;
   }
   if (snap) sfx.snap(); else sfx.escape();
@@ -266,7 +268,7 @@ export function updateCasting(G, dt) {
     c.tension = Math.max(0, c.tension);
     if (c.tension > cap * 0.55 && G.rng() < dt * 6) sfx.creak(c.tension / cap);
     const zone = c.tension / cap;
-    if (zone > 0.34 && zone < 0.92) c.stamina -= dt * 8;
+    if (zone > 0.2 && zone < 0.92) c.stamina -= dt * 8;
     if (zone < 0.09) { c.slackT += dt; if (c.slackT > 2.4) return loseFish(G, "Slack line — it shook the hook free"); }
     else c.slackT = Math.max(0, c.slackT - dt * 2);
     if (c.tension >= cap) return loseFish(G, "The line snapped!", true);

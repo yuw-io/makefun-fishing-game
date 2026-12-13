@@ -75,7 +75,7 @@ export function updateFish(G, dt) {
       f.y += (dy / dist) * step;
       if (Math.abs(dx) > 4) f.dir = dx > 0 ? 1 : -1;
     }
-    f.y = Math.max(spot.waterY + 30, Math.min(FIELD.bottom, f.y));
+    if (f.state !== "hooked") f.y = Math.max(spot.waterY + 30, Math.min(FIELD.bottom, f.y));
   }
   // keep the pond stocked as fish are caught or scared off
   while (G.fish.length < 8) {

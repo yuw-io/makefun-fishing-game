@@ -104,8 +104,8 @@ export function drawBaitRow(G) {
     const x = 16 + i * 94, y = 696;
     const stock = bait.id === "spinner" ? (G.baitStock.spinner ? "∞" : "shop") : (G.baitStock[bait.id] || 0);
     button(G, x, y, 88, 40, `${bait.name.split(" ")[0]} ×${stock}`,
-      () => { G.bait = bait.id; },
-      { active: G.bait === bait.id, size: 13.5, disabled: stock === 0 && bait.id !== "spinner" });
+      () => { if (G.cast.state === "idle") G.bait = bait.id; },
+      { active: G.bait === bait.id, size: 13.5, disabled: (G.baitStock[bait.id] || 0) <= 0 });
   });
   const bait = BAITS.find((b) => b.id === G.bait);
   label(ctx, `${bait.name}: ${bait.blurb}`, 16, 752, "rgba(244,239,226,0.85)", 13.5, "left", 600);
@@ -244,7 +244,7 @@ export function drawShop(G) {
     "Glow grubs wake the deep ones.",
     "Corn for carp and koi; spinners",
     "for pike and trout. A prize fish",
-    "pays half as much again. ★",
+    "pays 60% more. ★",
   ];
   notes.forEach((n) => { inkLabel(ctx, n, bx, by, 15, "left", INK_SOFT); by += 24; });
 }
@@ -335,7 +335,7 @@ export function drawTitle(G) {
   ];
   lines.forEach((line, i) => inkLabel(ctx, line, x + w / 2, y + 176 + i * 26, 17, "center", INK));
   button(G, x + w / 2 - 130, y + h - 92, 260, 56,
-    G.day > 1 || G.coins > 0 ? `Continue Day ${G.day}` : "Start Day 1",
+    G.day > 1 || G.resume ? `Continue Day ${G.day}` : "Start Day 1",
     () => G.startDay(), { size: 21, active: true });
 }
 
