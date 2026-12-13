@@ -1,0 +1,26 @@
+/* Tideledger page shell: the game is one canvas, letterboxed on a deep-sea backdrop. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: radial-gradient(120% 100% at 50% 0%, #1d4356 0%, #0d2432 55%, #07161f 100%);
+  font-family: Georgia, "Times New Roman", serif;
+}
+#stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#game {
+  width: min(1280px, 100vw, calc(100vh * 1.6));
+  aspect-ratio: 1280 / 800;
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 227, 163, 0.22);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#fallback { display: none; color: #f4efe2; }
